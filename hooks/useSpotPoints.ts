@@ -26,6 +26,7 @@ export function useSpotPoints(searchQuery = "") {
   return {
     points: query.data ?? EMPTY,
     loading: query.isLoading,
+    isPlaceholder: query.isPlaceholderData,
     error: query.error?.message ?? null,
   };
 }

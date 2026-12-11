@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import Map, {
   Marker,
   Popup,
   NavigationControl,
   GeolocateControl,
   type MapRef,
+  type MarkerInstance,
 } from "react-map-gl/maplibre";
 import Link from "next/link";
 import type { SpotWithDistance } from "@/hooks/useSpotsWithDistance";
@@ -34,16 +35,40 @@ export interface SpotsMapProps {
   initialBounds?: MapBounds | null;
   initialCenter?: { lat: number; lng: number } | null;
   initialZoom?: number | null;
+  fitTarget?: { key: string; bounds: MapBounds } | null;
+}
+
+const MOBILE_QUERY = "(max-width: 767px)";
+
+function subscribeMobile(callback: () => void) {
+  const media = window.matchMedia(MOBILE_QUERY);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
 }
 
 function useIsMobile() {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia("(max-width: 767px)").matches;
+  return useSyncExternalStore(
+    subscribeMobile,
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false
+  );
+}
+
+function PlainMarker(props: ComponentProps<typeof Marker>) {
+  const ref = useRef<MarkerInstance>(null);
+  useEffect(() => {
+    const element = ref.current?.getElement();
+    if (!element) return;
+    element.removeAttribute("aria-label");
+    element.setAttribute("role", "presentation");
+  }, []);
+  return <Marker ref={ref} {...props} />;
 }
 
 const DEFAULT_CENTER: [number, number] = [0, 20];
 const DEFAULT_ZOOM = 2;
 const SELECTED_ZOOM = 13;
+const MIN_FOCUS_ZOOM = 10;
 const FIT_BOUNDS_PADDING = 20;
 
 function normalizeLongitude(lon: number): number {
@@ -96,6 +121,7 @@ export function SpotsMap({
   initialBounds,
   initialCenter,
   initialZoom,
+  fitTarget,
 }: SpotsMapProps) {
   const isMobile = useIsMobile();
   const mapRef = useRef<MapRef>(null);
@@ -173,6 +199,14 @@ export function SpotsMap({
     [expandCluster]
   );
 
+  const updateClusterViewport = useCallback(() => {
+    if (!mapRef.current) return;
+    const map = mapRef.current.getMap();
+    setCurrentZoom(map.getZoom());
+    const bounds = map.getBounds();
+    if (bounds) setCurrentBounds(normalizeBounds(bounds));
+  }, []);
+
   const updateBoundsAndZoom = useCallback(() => {
     if (!mapRef.current) return;
     const map = mapRef.current.getMap();
@@ -180,14 +214,46 @@ export function SpotsMap({
     const zoom = map.getZoom();
     const center = map.getCenter();
 
-    setCurrentZoom(zoom);
+    updateClusterViewport();
     onViewportChange?.({ lat: center.lat, lng: center.lng }, zoom);
 
     if (!bounds) return;
-    const normalizedBounds = normalizeBounds(bounds);
-    setCurrentBounds(normalizedBounds);
-    onBoundsChange?.(normalizedBounds);
-  }, [onBoundsChange, onViewportChange]);
+    onBoundsChange?.(normalizeBounds(bounds));
+  }, [onBoundsChange, onViewportChange, updateClusterViewport]);
+
+  const selectedLat = selectedSpot?.id === selectedSpotId ? selectedSpot?.lat : undefined;
+  const selectedLon = selectedSpot?.id === selectedSpotId ? selectedSpot?.lon : undefined;
+  useEffect(() => {
+    if (selectedLat == null || selectedLon == null || !mapRef.current) return;
+    const map = mapRef.current.getMap();
+    if (map.getZoom() >= MIN_FOCUS_ZOOM && map.getBounds().contains([selectedLon, selectedLat])) return;
+    map.easeTo({
+      center: [selectedLon, selectedLat],
+      zoom: Math.max(map.getZoom(), SELECTED_ZOOM),
+      duration: 800,
+    });
+  }, [selectedLat, selectedLon]);
+
+  useEffect(() => {
+    if (!fitTarget || !mapRef.current) return;
+    const { minLat, maxLat, minLon, maxLon } = fitTarget.bounds;
+    mapRef.current.getMap().fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      { padding: isMobile ? 48 : 80, maxZoom: SELECTED_ZOOM, duration: 800 }
+    );
+  }, [fitTarget, isMobile]);
+
+  useEffect(() => {
+    if (selectedSpotId == null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onSelectSpot?.(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedSpotId, onSelectSpot]);
 
   const handleLoad = useCallback(() => {
     if (!mapRef.current) return;
@@ -216,7 +282,8 @@ export function SpotsMap({
         style={{ width: "100%", height: "100%" }}
         mapStyle="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
         attributionControl={false}
-        onMove={updateBoundsAndZoom}
+        onMove={updateClusterViewport}
+        onMoveEnd={updateBoundsAndZoom}
         onLoad={handleLoad}
       >
         {!isMobile && <NavigationControl position="top-right" />}
@@ -235,14 +302,15 @@ export function SpotsMap({
           if (point.type === "cluster") {
             const size = getClusterSize(point.count);
             return (
-              <Marker
+              <PlainMarker
                 key={`cluster-${point.id}`}
                 longitude={point.lon}
                 latitude={point.lat}
                 anchor="center"
-                onClick={() => handleClusterClick(point.id, point.lat, point.lon)}
               >
                 <button
+                  type="button"
+                  onClick={() => handleClusterClick(point.id, point.lat, point.lon)}
                   className="flex items-center justify-center rounded-full cursor-pointer
                     transition-transform duration-150 hover:scale-110
                     bg-accent border-2 border-white/80 shadow-md"
@@ -253,7 +321,7 @@ export function SpotsMap({
                     {point.countAbbreviated}
                   </span>
                 </button>
-              </Marker>
+              </PlainMarker>
             );
           }
 
@@ -262,14 +330,17 @@ export function SpotsMap({
           const title = spotTitles?.get(id);
 
           return (
-            <Marker
+            <PlainMarker
               key={`spot-${id}`}
               longitude={lon}
               latitude={lat}
               anchor="bottom"
-              onClick={() => onSelectSpot?.(id)}
+              style={isSelected ? { zIndex: 1 } : undefined}
             >
               <button
+                type="button"
+                onClick={() => onSelectSpot?.(id)}
+                aria-pressed={isSelected}
                 className={`transition-transform duration-150 cursor-pointer
                   ${isSelected ? "scale-125 z-10" : "hover:scale-110 z-0"}`}
                 aria-label={title ? `View ${title}` : "View spot"}
@@ -285,11 +356,11 @@ export function SpotsMap({
                   <span className="text-white text-xs font-bold">💪</span>
                 </div>
               </button>
-            </Marker>
+            </PlainMarker>
           );
         })}
 
-        {selectedSpot && selectedSpot.id === selectedSpotId && selectedSpot.lat != null && selectedSpot.lon != null && (
+        {!isMobile && selectedSpot && selectedSpot.id === selectedSpotId && selectedSpot.lat != null && selectedSpot.lon != null && (
           <Popup
             longitude={selectedSpot.lon}
             latitude={selectedSpot.lat}
@@ -323,7 +394,7 @@ export function SpotsMap({
               <Link
                 href={`/spots/${selectedSpot.id}`}
                 className="block w-full text-center text-sm font-medium py-2 px-3 rounded-lg
-                  bg-accent text-white hover:bg-accent-hover transition-colors duration-150"
+                  bg-accent text-app font-semibold hover:bg-accent-hover transition-colors duration-150"
                 data-testid="spot-view-details"
               >
                 View Details

@@ -29,9 +29,15 @@ function HomeContent() {
   const [selectedSpotId, setSelectedSpotId] = useState<number | null>(
     urlState.selectedSpotId || null
   );
-  const [mapBounds, setMapBounds] = useState<MapBounds | null>(
-    urlState.bounds || null
+  const [mapBounds, setMapBounds] = useState<MapBounds | null | undefined>(
+    urlState.bounds ?? undefined
   );
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery.trim());
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(
     urlState.mapCenter || null
   );
@@ -70,7 +76,7 @@ function HomeContent() {
 
   useEffect(() => {
     updateUrl({
-      bounds: mapBounds,
+      bounds: mapBounds ?? null,
       searchQuery,
       filters,
       selectedSpotId,
@@ -92,12 +98,44 @@ function HomeContent() {
     error: spotsError,
     hasMore,
     loadMore,
-  } = useSpotsInfinite({ limit: 100, searchQuery, bounds: mapBounds });
+  } = useSpotsInfinite({
+    limit: 100,
+    searchQuery: debouncedSearch,
+    bounds: debouncedSearch ? null : mapBounds,
+  });
 
   const spotsWithDistance = useSpotsWithDistance({ spots, userLocation });
-  const filteredSpots = useFilteredSpots({ spots: spotsWithDistance, searchQuery, filters });
+  const filteredSpots = useFilteredSpots({
+    spots: spotsWithDistance,
+    searchQuery: debouncedSearch,
+    filters,
+  });
 
-  const { points, loading: pointsLoading } = useSpotPoints(searchQuery);
+  const {
+    points,
+    loading: pointsLoading,
+    isPlaceholder: pointsArePlaceholder,
+  } = useSpotPoints(debouncedSearch);
+
+  const fitTarget = useMemo(() => {
+    if (!debouncedSearch || pointsArePlaceholder || points.length === 0) return null;
+    const lats = points.map((p) => p[1]).sort((a, b) => a - b);
+    const lons = points.map((p) => p[2]).sort((a, b) => a - b);
+    const trim = points.length >= 10 ? Math.floor(points.length * 0.1) : 0;
+    const last = points.length - 1 - trim;
+    return {
+      key: debouncedSearch,
+      bounds: {
+        minLat: lats[trim],
+        maxLat: lats[last],
+        minLon: lons[trim],
+        maxLon: lons[last],
+      },
+    };
+  }, [debouncedSearch, pointsArePlaceholder, points]);
+
+  const noSearchResults =
+    !!debouncedSearch && !pointsLoading && !pointsArePlaceholder && points.length === 0;
 
   const inViewCount = useMemo(() => {
     if (!mapBounds) return points.length;
@@ -131,21 +169,47 @@ function HomeContent() {
     return fetchedSpot;
   }, [listSelectedSpot, fetchedSpot, selectedSpotId, userLocation]);
 
+  const formatSpots = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "spot" : "spots"}`;
+  const totalForList = debouncedSearch ? points.length : inViewCount;
   const countLabel = pointsLoading
     ? "Loading spots..."
-    : `${inViewCount.toLocaleString("en-US")} ${inViewCount === 1 ? "spot" : "spots"}${mapBounds ? " in view" : ""}`;
+    : debouncedSearch
+      ? `${formatSpots(points.length)} found`
+      : `${formatSpots(inViewCount)}${mapBounds ? " in view" : ""}`;
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      {/* Top bar: search + filters — visible on desktop, hidden on mobile */}
-      <div className="hidden md:block bg-surface border-b border-border">
+      <a
+        href="#map"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50
+          focus:px-3 focus:py-2 focus:rounded-lg focus:bg-elevated focus:text-text-primary"
+      >
+        Skip to map
+      </a>
+      <h1 className="sr-only md:hidden">Outdoor Workout Spots</h1>
+      <header className="hidden md:block bg-surface border-b border-border">
         <div className="flex items-center gap-4 px-4 py-3">
-          <div className="w-80 flex-shrink-0">
+          <div className="flex items-center gap-2.5 flex-shrink-0">
+            <span
+              aria-hidden="true"
+              className="w-9 h-9 rounded-lg bg-accent/15 border border-accent/40 flex items-center justify-center text-lg"
+            >
+              💪
+            </span>
+            <div className="leading-tight">
+              <h1 className="text-base font-semibold text-text-primary">Outdoor Workout Spots</h1>
+              <p className="text-xs text-text-secondary">
+                Street workout parks and outdoor gyms worldwide
+              </p>
+            </div>
+          </div>
+          <div className="w-80 flex-shrink-0 ml-4">
             <SearchBar value={searchQuery} onChange={setSearchQuery} />
           </div>
           <div className="ml-auto flex items-center gap-3">
-            {locationStatus === "idle" && (
+            {(locationStatus === "idle" || locationStatus === "error") && (
               <button
+                type="button"
                 onClick={requestLocation}
                 className="px-3 py-2 text-sm text-text-secondary hover:text-text-primary
                   bg-elevated border border-border rounded-lg transition-colors duration-150"
@@ -157,24 +221,27 @@ function HomeContent() {
             {locationStatus === "loading" && (
               <span className="text-sm text-accent-secondary">Locating...</span>
             )}
+            {locationStatus === "denied" && (
+              <span className="text-sm text-text-secondary">Location access blocked</span>
+            )}
             <span className="text-sm text-text-secondary" data-testid="spot-count" aria-live="polite">
               {countLabel}
             </span>
           </div>
         </div>
-      </div>
+      </header>
 
       {/* Main content: sidebar + map */}
       <div className="flex-1 flex overflow-hidden">
         {/* Desktop sidebar */}
-        <aside className="hidden md:flex md:flex-col w-[360px] flex-shrink-0 border-r border-border bg-app overflow-hidden">
+        <aside aria-label="Spot list" className="hidden md:flex md:flex-col w-[360px] flex-shrink-0 border-r border-border bg-app overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 className="text-sm font-semibold text-text-primary">
-              {userLocation ? "Nearby spots" : "Spots in view"}
+              {debouncedSearch ? "Search results" : userLocation ? "Nearby spots" : "Spots in view"}
             </h2>
-            {!spotsLoading && filteredSpots.length > 0 && inViewCount > filteredSpots.length && (
+            {!spotsLoading && filteredSpots.length > 0 && totalForList > filteredSpots.length && (
               <span className="text-xs text-text-secondary" data-testid="list-count">
-                Showing {filteredSpots.length.toLocaleString("en-US")} of {inViewCount.toLocaleString("en-US")}
+                Showing {filteredSpots.length.toLocaleString("en-US")} of {totalForList.toLocaleString("en-US")}
               </span>
             )}
           </div>
@@ -196,7 +263,7 @@ function HomeContent() {
                     transition-colors duration-150 disabled:opacity-50"
                   data-testid="load-more"
                 >
-                  {loadingMore ? "Loading..." : "Load More"}
+                  {loadingMore ? "Loading..." : "Load more"}
                 </button>
               </div>
             )}
@@ -204,8 +271,9 @@ function HomeContent() {
         </aside>
 
         {/* Map: full remaining space */}
-        <div className="flex-1 relative">
+        <div id="map" tabIndex={-1} className="flex-1 relative outline-none">
           <SpotsMap
+            fitTarget={fitTarget}
             points={points}
             spotTitles={spotTitles}
             selectedSpot={selectedSpot}
@@ -223,6 +291,26 @@ function HomeContent() {
           {!isTWA && (
             <div className="md:hidden absolute top-0 left-0 right-0 z-10 p-3 space-y-2">
               <SearchBar value={searchQuery} onChange={setSearchQuery} />
+            </div>
+          )}
+
+          {noSearchResults && (
+            <div
+              role="status"
+              className="absolute left-1/2 -translate-x-1/2 top-20 md:top-4 z-10 max-w-[calc(100%-2rem)]
+                flex items-center gap-3 px-4 py-2.5 rounded-xl bg-elevated/95 border border-border shadow-lg"
+              data-testid="no-results"
+            >
+              <span className="text-sm text-text-primary truncate">
+                No spots match &quot;{debouncedSearch}&quot;
+              </span>
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="shrink-0 min-h-10 px-3 text-sm font-medium text-accent hover:text-accent-hover"
+              >
+                Clear
+              </button>
             </div>
           )}
 

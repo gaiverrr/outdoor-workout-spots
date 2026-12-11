@@ -17,6 +17,7 @@ export function SpotCard({ spot, isSelected, onClick }: SpotCardProps) {
 
   return (
     <Link
+      prefetch={false}
       href={`/spots/${spot.id}`}
       className={`block p-4 rounded-xl border transition-colors duration-150
         ${isSelected
