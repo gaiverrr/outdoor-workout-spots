@@ -19,7 +19,20 @@ function safeJsonParse<T>(value: unknown): T | undefined {
   }
 }
 
+function cleanList(values: string[] | undefined): string[] | undefined {
+  const cleaned = values?.map((v) => v.trim()).filter(Boolean);
+  return cleaned && cleaned.length > 0 ? cleaned : undefined;
+}
+
+function isServableImage(url: string): boolean {
+  return /^https:\/\/[^/]+\.r2\.dev\//.test(url);
+}
+
+const SCRAPE_JUNK_MARKER = "Sign inCreate account";
+
 export function rowToSpot(row: Row): CalisthenicsSpot {
+  const description = row.description ? String(row.description) : undefined;
+  const scrapeFailed = !!description?.includes(SCRAPE_JUNK_MARKER);
   return {
     id: Number(row.id),
     title: String(row.title),
@@ -28,11 +41,11 @@ export function rowToSpot(row: Row): CalisthenicsSpot {
     lon: row.lon !== null ? Number(row.lon) : undefined,
     address: row.address ? String(row.address) : undefined,
     details: {
-      equipment: safeJsonParse<string[]>(row.equipment),
-      disciplines: safeJsonParse<string[]>(row.disciplines),
-      description: row.description ? String(row.description) : undefined,
+      equipment: scrapeFailed ? undefined : cleanList(safeJsonParse<string[]>(row.equipment)),
+      disciplines: scrapeFailed ? undefined : cleanList(safeJsonParse<string[]>(row.disciplines)),
+      description: scrapeFailed ? undefined : description,
       features: row.features_type ? { type: String(row.features_type) } : undefined,
-      images: safeJsonParse<string[]>(row.images),
+      images: cleanList(safeJsonParse<string[]>(row.images))?.filter(isServableImage),
       rating: row.rating !== null ? Number(row.rating) : undefined,
     },
   };

@@ -58,7 +58,9 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${geistSans.variable} h-full`}>
       <body className="antialiased h-full">
-        <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" />
+        <Script id="telegram-loader" strategy="beforeInteractive">
+          {`try{if(/tgWebApp/.test(location.hash)||sessionStorage.getItem("__telegram__initParams")){var s=document.createElement("script");s.src="https://telegram.org/js/telegram-web-app.js";s.async=false;document.head.appendChild(s)}}catch(e){}`}
+        </Script>
         <Providers>
           <RegisterServiceWorker />
           <main className="h-dvh">{children}</main>

@@ -41,7 +41,17 @@ const spotsQuerySchema = z.object({
   maxLat: z.coerce.number().min(-90).max(90).optional(),
   minLon: z.coerce.number().min(-180).max(180).optional(),
   maxLon: z.coerce.number().min(-180).max(180).optional(),
-});
+})
+  .refine(
+    (p) => {
+      const set = [p.minLat, p.maxLat, p.minLon, p.maxLon].filter((v) => v !== undefined).length;
+      return set === 0 || set === 4;
+    },
+    { message: "minLat, maxLat, minLon and maxLon must be provided together" }
+  )
+  .refine((p) => p.minLat === undefined || p.maxLat === undefined || p.minLat <= p.maxLat, {
+    message: "minLat must not be greater than maxLat",
+  });
 
 export async function GET(request: NextRequest) {
   try {
