@@ -1,6 +1,8 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { CalisthenicsSpot } from "@/data/calisthenics-spots.types";
 import { db } from "@/lib/db";
+import { rowToSpot } from "@/lib/spots";
 import { SpotDetailClient } from "./SpotDetailClient";
 
 // Allow rendering pages that weren't pre-generated
@@ -11,37 +13,20 @@ export const dynamicParams = true;
 export const revalidate = 3600;
 
 async function getSpotById(id: string): Promise<CalisthenicsSpot | null> {
-  try {
-    const result = await db.execute({
-      sql: "SELECT * FROM spots WHERE id = ?",
-      args: [parseInt(id)],
-    });
+  if (!/^\d+$/.test(id)) return null;
+  const numericId = Number(id);
+  if (!Number.isSafeInteger(numericId)) return null;
 
-    if (result.rows.length === 0) {
-      return null;
-    }
+  const result = await db.execute({
+    sql: "SELECT * FROM spots WHERE id = ?",
+    args: [numericId],
+  });
 
-    const row = result.rows[0];
-    return {
-      id: Number(row.id),
-      title: String(row.title),
-      name: row.name ? String(row.name) : null,
-      lat: row.lat !== null ? Number(row.lat) : undefined,
-      lon: row.lon !== null ? Number(row.lon) : undefined,
-      address: row.address ? String(row.address) : undefined,
-      details: {
-        equipment: row.equipment ? JSON.parse(String(row.equipment)) : undefined,
-        disciplines: row.disciplines ? JSON.parse(String(row.disciplines)) : undefined,
-        description: row.description ? String(row.description) : undefined,
-        features: row.features_type ? { type: String(row.features_type) } : undefined,
-        images: row.images ? JSON.parse(String(row.images)) : undefined,
-        rating: row.rating !== null ? Number(row.rating) : undefined,
-      },
-    };
-  } catch (error) {
-    console.error("Error fetching spot:", error);
+  if (result.rows.length === 0) {
     return null;
   }
+
+  return rowToSpot(result.rows[0]);
 }
 
 export async function generateStaticParams() {
@@ -55,7 +40,7 @@ export async function generateMetadata({
   params,
 }: {
   params: Promise<{ id: string }>;
-}) {
+}): Promise<Metadata> {
   const { id } = await params;
   const spot = await getSpotById(id);
 
@@ -65,10 +50,39 @@ export async function generateMetadata({
     };
   }
 
+  const title = `${spot.title} - Outdoor Workout Spots`;
+  const description =
+    spot.details?.description?.slice(0, 200) ||
+    (spot.address
+      ? `Outdoor workout spot: ${spot.title}, ${spot.address}`
+      : `Outdoor workout spot: ${spot.title}`);
+  const image = spot.details?.images?.[0];
+
   return {
-    title: `${spot.title} - Outdoor Workout Spots`,
-    description:
-      spot.details?.description || `Outdoor workout spot: ${spot.title}`,
+    metadataBase: new URL(
+      process.env.APP_URL ||
+        (process.env.VERCEL_PROJECT_PRODUCTION_URL
+          ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+          : "https://outdoor-workout-spots.vercel.app")
+    ),
+    title,
+    description,
+    alternates: {
+      canonical: `/spots/${spot.id}`,
+    },
+    openGraph: {
+      type: "website",
+      url: `/spots/${spot.id}`,
+      title,
+      description,
+      ...(image ? { images: [{ url: image, alt: spot.title }] } : {}),
+    },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(image ? { images: [image] } : {}),
+    },
   };
 }
 

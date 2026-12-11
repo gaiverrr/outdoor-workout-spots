@@ -2,7 +2,7 @@
  * Hook to fetch paginated spots using TanStack Query infinite scroll
  */
 
-import React from "react";
+import { useMemo } from "react";
 import { useInfiniteQuery, keepPreviousData } from "@tanstack/react-query";
 import type { CalisthenicsSpot } from "@/data/calisthenics-spots.types";
 import type { MapBounds } from "@/components/Map/SpotsMap";
@@ -44,10 +44,10 @@ async function fetchSpots({
 
   // Add map bounds for viewport filtering
   if (bounds) {
-    params.set("minLat", bounds.minLat.toString());
-    params.set("maxLat", bounds.maxLat.toString());
-    params.set("minLon", bounds.minLon.toString());
-    params.set("maxLon", bounds.maxLon.toString());
+    params.set("minLat", (Math.floor(bounds.minLat * 100) / 100).toFixed(2));
+    params.set("maxLat", (Math.ceil(bounds.maxLat * 100) / 100).toFixed(2));
+    params.set("minLon", (Math.floor(bounds.minLon * 100) / 100).toFixed(2));
+    params.set("maxLon", (Math.ceil(bounds.maxLon * 100) / 100).toFixed(2));
   }
 
   const response = await fetch(`/api/spots?${params}`);
@@ -62,44 +62,29 @@ async function fetchSpots({
 export function useSpotsInfinite({
   limit = 100,
   searchQuery = "",
-  bounds = null,
+  bounds,
 }: UseSpotsInfiniteParams = {}) {
-  // We start with bounds as null. The query is disabled initially.
-  // Once the map loads and provides bounds (or null for world view), the query runs.
-  const [boundsInitialized, setBoundsInitialized] = React.useState(false);
-
-  React.useEffect(() => {
-    // Mark bounds as initialized once we receive the first bounds update (even if null)
-    if (!boundsInitialized) {
-      setBoundsInitialized(true);
-    }
-  }, [bounds, boundsInitialized]);
-
   const query = useInfiniteQuery({
     queryKey: ["spots", { limit, searchQuery, bounds }],
     queryFn: ({ pageParam }) => fetchSpots({ pageParam, limit, searchQuery, bounds }),
-    getNextPageParam: (lastPage) => {
-      if (lastPage.pagination.hasMore) {
-        return lastPage.pagination.offset + lastPage.spots.length;
-      }
-      return undefined;
-    },
+    getNextPageParam: (lastPage) =>
+      lastPage.pagination.hasMore
+        ? lastPage.pagination.offset + lastPage.spots.length
+        : undefined,
     initialPageParam: 0,
-    // Enable query after bounds are initialized (first map load)
-    // This prevents the query from running before the map loads
-    enabled: boundsInitialized,
-    // Keep showing previous data while new query (e.g. after map zoom) is loading
+    enabled: bounds !== undefined,
     placeholderData: keepPreviousData,
   });
 
-  // Flatten all pages into a single array
-  const spots = query.data?.pages.flatMap((page) => page.spots) ?? [];
-  const hasMore = query.hasNextPage ?? false;
+  const spots = useMemo(
+    () => query.data?.pages.flatMap((page) => page.spots) ?? [],
+    [query.data]
+  );
 
   return {
     spots,
-    hasMore,
-    loading: query.isLoading,
+    hasMore: query.hasNextPage ?? false,
+    loading: query.isLoading || (query.isPending && bounds === undefined),
     loadingMore: query.isFetchingNextPage,
     error: query.error?.message ?? null,
     loadMore: () => query.fetchNextPage(),

@@ -3,7 +3,7 @@
  * Enables back/forward navigation with preserved state
  */
 
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useSearchParams, usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useMemo } from "react";
 import type { MapBounds } from "@/components/Map/SpotsMap";
 import type { FilterOptions } from "@/hooks/useFilteredSpots";
@@ -137,7 +137,6 @@ function deserializeState(params: URLSearchParams): Partial<UrlState> {
  */
 export function useUrlState() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const pathname = usePathname();
   const updateTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -165,7 +164,7 @@ export function useUrlState() {
         const url = queryString ? `${pathname}?${queryString}` : pathname;
 
         // Use replace to avoid creating too many history entries during map pan/zoom
-        router.replace(url, { scroll: false });
+        window.history.replaceState(null, "", url);
       };
 
       if (immediate) {
@@ -175,7 +174,7 @@ export function useUrlState() {
         updateTimerRef.current = setTimeout(update, 300);
       }
     },
-    [pathname, router]
+    [pathname]
   );
 
   /**

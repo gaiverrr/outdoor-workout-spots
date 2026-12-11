@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Coordinates } from "@/lib/distance";
 
 export type { Coordinates };
@@ -39,28 +39,54 @@ async function getUserLocation(): Promise<Coordinates> {
   });
 }
 
+const REQUESTED_KEY = ["userLocationRequested"];
+
+async function getPermissionState(): Promise<PermissionState | "unsupported"> {
+  if (!navigator.permissions?.query) return "unsupported";
+  try {
+    const result = await navigator.permissions.query({ name: "geolocation" });
+    return result.state;
+  } catch {
+    return "unsupported";
+  }
+}
+
+function isGeolocationError(error: unknown): error is GeolocationPositionError {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as GeolocationPositionError).code === "number"
+  );
+}
+
 export function useUserLocation(): UseUserLocationResult {
+  const queryClient = useQueryClient();
+
+  const permission = useQuery({
+    queryKey: ["geolocationPermission"],
+    queryFn: getPermissionState,
+    staleTime: Infinity,
+  });
+
+  const requested = useQuery({
+    queryKey: REQUESTED_KEY,
+    queryFn: () => false,
+    initialData: false,
+    staleTime: Infinity,
+  });
+
   const query = useQuery({
     queryKey: ["userLocation"],
     queryFn: getUserLocation,
-    retry: 1,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    gcTime: 10 * 60 * 1000, // 10 minutes
+    enabled: requested.data || permission.data === "granted",
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
   });
 
-  // Type guard for GeolocationPositionError
-  function isGeolocationError(error: unknown): error is GeolocationPositionError {
-    return (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      typeof (error as GeolocationPositionError).code === "number"
-    );
-  }
-
-  // Determine status based on query state
   let status: LocationStatus = "idle";
-  if (query.isLoading) {
+  if (query.isFetching && !query.data) {
     status = "loading";
   } else if (query.isSuccess) {
     status = "granted";
@@ -74,6 +100,12 @@ export function useUserLocation(): UseUserLocationResult {
     location: query.data ?? null,
     status,
     error: query.error?.message ?? null,
-    requestLocation: () => query.refetch(),
+    requestLocation: () => {
+      if (requested.data) {
+        query.refetch();
+      } else {
+        queryClient.setQueryData(REQUESTED_KEY, true);
+      }
+    },
   };
 }

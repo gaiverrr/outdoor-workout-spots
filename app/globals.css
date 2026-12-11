@@ -14,7 +14,7 @@
   /* Text colors */
   --text-primary: #F0F0F5;
   --text-secondary: #9CA3AF;
-  --text-dim: #6B7280;
+  --text-dim: #8B93A1;
 
   /* Borders */
   --border: #2A2E3A;
@@ -112,7 +112,7 @@ body {
 
 @media (min-width: 768px) {
   .maplibregl-ctrl-bottom-right {
-    bottom: 10px !important;
+    bottom: 32px !important;
     right: 10px !important;
   }
 }
@@ -123,7 +123,39 @@ body {
   right: 10px !important;
 }
 
+@media (max-width: 767px) {
+  .maplibregl-ctrl button {
+    width: 40px !important;
+    height: 40px !important;
+  }
+
+  body:has([data-testid="spot-preview"]) .maplibregl-ctrl-bottom-right {
+    bottom: 206px !important;
+  }
+}
+
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 @keyframes slideUp {
   from { transform: translateY(100%); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

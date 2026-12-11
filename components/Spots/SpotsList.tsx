@@ -41,8 +41,11 @@ export function SpotsList({
 
   if (spots.length === 0) {
     return (
-      <div className="text-center py-12" data-testid="spots-empty">
-        <p className="text-text-dim text-sm">No spots found</p>
+      <div className="text-center py-12 px-4" data-testid="spots-empty" role="status">
+        <p className="text-text-primary text-sm font-medium">No spots found</p>
+        <p className="text-text-secondary text-sm mt-1">
+          Try clearing your search or zooming out the map.
+        </p>
       </div>
     );
   }

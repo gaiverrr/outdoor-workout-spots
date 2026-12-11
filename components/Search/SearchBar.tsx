@@ -9,10 +9,11 @@ export function SearchBar({ value, onChange }: SearchBarProps) {
   return (
     <div className="relative">
       <svg
-        className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-dim"
+        className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-dim pointer-events-none"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
+        aria-hidden="true"
       >
         <path
           strokeLinecap="round"
@@ -22,11 +23,13 @@ export function SearchBar({ value, onChange }: SearchBarProps) {
         />
       </svg>
       <input
-        type="text"
+        type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Search by city or address..."
-        className="w-full pl-10 pr-10 py-3 bg-surface border border-border rounded-lg
+        aria-label="Search spots"
+        enterKeyHint="search"
+        className="w-full pl-10 pr-12 py-3 bg-surface border border-border rounded-lg
           text-text-primary placeholder:text-text-dim
           focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent
           transition-colors duration-150"
@@ -34,15 +37,16 @@ export function SearchBar({ value, onChange }: SearchBarProps) {
       />
       {value && (
         <button
+          type="button"
           onClick={() => onChange("")}
-          className="absolute right-3 top-1/2 -translate-y-1/2 w-6 h-6
+          className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10
             flex items-center justify-center rounded-full
-            text-text-dim hover:text-text-primary hover:bg-elevated
+            text-text-secondary hover:text-text-primary hover:bg-elevated
             transition-colors duration-150"
           aria-label="Clear search"
           data-testid="search-clear"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>

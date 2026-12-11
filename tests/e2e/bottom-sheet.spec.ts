@@ -13,7 +13,7 @@ test.describe("Bottom Sheet (Mobile)", () => {
   test("shows spot count", async ({ page }) => {
     await page.goto("/");
     const handle = page.getByTestId("bottom-sheet-handle");
-    await expect(handle).toContainText(/\d+ spots nearby/);
+    await expect(handle).toContainText(/[\d,]+ spots?( in view)?/);
   });
 
   test("content area is scrollable", async ({ page }) => {

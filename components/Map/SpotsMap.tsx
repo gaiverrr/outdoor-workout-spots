@@ -1,17 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import Map, {
   Marker,
   Popup,
   NavigationControl,
   GeolocateControl,
   type MapRef,
+  type MarkerInstance,
 } from "react-map-gl/maplibre";
 import Link from "next/link";
 import type { SpotWithDistance } from "@/hooks/useSpotsWithDistance";
 import type { Coordinates } from "@/hooks/useUserLocation";
 import { useMapClusters, type MapPoint } from "@/hooks/useMapClusters";
+import type { SpotPointTuple } from "@/lib/spots";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 export interface MapBounds {
@@ -22,7 +24,9 @@ export interface MapBounds {
 }
 
 export interface SpotsMapProps {
-  spots: SpotWithDistance[];
+  points: SpotPointTuple[];
+  spotTitles?: Map<number, string>;
+  selectedSpot?: SpotWithDistance | null;
   userLocation?: Coordinates | null;
   selectedSpotId?: number | null;
   onSelectSpot?: (spotId: number | null) => void;
@@ -31,16 +35,41 @@ export interface SpotsMapProps {
   initialBounds?: MapBounds | null;
   initialCenter?: { lat: number; lng: number } | null;
   initialZoom?: number | null;
+  fitTarget?: { key: string; bounds: MapBounds } | null;
+  onGeolocate?: () => void;
+}
+
+const MOBILE_QUERY = "(max-width: 767px)";
+
+function subscribeMobile(callback: () => void) {
+  const media = window.matchMedia(MOBILE_QUERY);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
 }
 
 function useIsMobile() {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia("(max-width: 767px)").matches;
+  return useSyncExternalStore(
+    subscribeMobile,
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false
+  );
+}
+
+function PlainMarker(props: ComponentProps<typeof Marker>) {
+  const ref = useRef<MarkerInstance>(null);
+  useEffect(() => {
+    const element = ref.current?.getElement();
+    if (!element) return;
+    element.removeAttribute("aria-label");
+    element.setAttribute("role", "presentation");
+  }, []);
+  return <Marker ref={ref} {...props} />;
 }
 
 const DEFAULT_CENTER: [number, number] = [0, 20];
 const DEFAULT_ZOOM = 2;
 const SELECTED_ZOOM = 13;
+const MIN_FOCUS_ZOOM = 10;
 const FIT_BOUNDS_PADDING = 20;
 
 function normalizeLongitude(lon: number): number {
@@ -82,7 +111,9 @@ function getClusterSize(count: number): number {
 }
 
 export function SpotsMap({
-  spots,
+  points: allPoints,
+  spotTitles,
+  selectedSpot,
   userLocation,
   selectedSpotId,
   onSelectSpot,
@@ -91,6 +122,8 @@ export function SpotsMap({
   initialBounds,
   initialCenter,
   initialZoom,
+  fitTarget,
+  onGeolocate,
 }: SpotsMapProps) {
   const isMobile = useIsMobile();
   const mapRef = useRef<MapRef>(null);
@@ -101,6 +134,7 @@ export function SpotsMap({
 
   // Fly to user location when it becomes available (and no URL state to restore)
   const hasUrlState = !!(initialCenter || initialBounds);
+  const restoredSpotId = useRef(hasUrlState ? selectedSpotId : null);
   useEffect(() => {
     if (
       userLocation &&
@@ -118,7 +152,7 @@ export function SpotsMap({
   }, [userLocation, hasUrlState]);
 
   const { points, expandCluster } = useMapClusters({
-    spots,
+    points: allPoints,
     zoom: currentZoom,
     bounds: currentBounds,
   });
@@ -132,7 +166,6 @@ export function SpotsMap({
     }
 
     if (selectedSpotId) {
-      const selectedSpot = spots.find((s) => s.id === selectedSpotId);
       if (selectedSpot?.lat != null && selectedSpot?.lon != null) {
         return {
           center: [selectedSpot.lon, selectedSpot.lat] as [number, number],
@@ -153,11 +186,11 @@ export function SpotsMap({
     }
 
     return { center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM };
-  }, [userLocation, selectedSpotId, spots, initialBounds, initialCenter, initialZoom]);
+  }, [userLocation, selectedSpotId, selectedSpot, initialBounds, initialCenter, initialZoom]);
 
   const handleClusterClick = useCallback(
-    (clusterId: number) => {
-      const expansion = expandCluster(clusterId);
+    (clusterId: number, lat: number, lon: number) => {
+      const expansion = expandCluster(clusterId, lat, lon);
       if (expansion && mapRef.current) {
         mapRef.current.flyTo({
           center: [expansion.lon, expansion.lat],
@@ -169,6 +202,14 @@ export function SpotsMap({
     [expandCluster]
   );
 
+  const updateClusterViewport = useCallback(() => {
+    if (!mapRef.current) return;
+    const map = mapRef.current.getMap();
+    setCurrentZoom(map.getZoom());
+    const bounds = map.getBounds();
+    if (bounds) setCurrentBounds(normalizeBounds(bounds));
+  }, []);
+
   const updateBoundsAndZoom = useCallback(() => {
     if (!mapRef.current) return;
     const map = mapRef.current.getMap();
@@ -176,14 +217,50 @@ export function SpotsMap({
     const zoom = map.getZoom();
     const center = map.getCenter();
 
-    setCurrentZoom(zoom);
+    updateClusterViewport();
     onViewportChange?.({ lat: center.lat, lng: center.lng }, zoom);
 
     if (!bounds) return;
-    const normalizedBounds = normalizeBounds(bounds);
-    setCurrentBounds(normalizedBounds);
-    onBoundsChange?.(normalizedBounds);
-  }, [onBoundsChange, onViewportChange]);
+    onBoundsChange?.(normalizeBounds(bounds));
+  }, [onBoundsChange, onViewportChange, updateClusterViewport]);
+
+  const selectedLat = selectedSpot?.id === selectedSpotId ? selectedSpot?.lat : undefined;
+  const selectedLon = selectedSpot?.id === selectedSpotId ? selectedSpot?.lon : undefined;
+  useEffect(() => {
+    if (selectedLat == null || selectedLon == null || !mapRef.current) return;
+    if (restoredSpotId.current != null) {
+      restoredSpotId.current = null;
+      return;
+    }
+    const map = mapRef.current.getMap();
+    if (map.getZoom() >= MIN_FOCUS_ZOOM && map.getBounds().contains([selectedLon, selectedLat])) return;
+    map.easeTo({
+      center: [selectedLon, selectedLat],
+      zoom: Math.max(map.getZoom(), SELECTED_ZOOM),
+      duration: 800,
+    });
+  }, [selectedLat, selectedLon]);
+
+  useEffect(() => {
+    if (!fitTarget || !mapRef.current) return;
+    const { minLat, maxLat, minLon, maxLon } = fitTarget.bounds;
+    mapRef.current.getMap().fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      { padding: isMobile ? 48 : 80, maxZoom: SELECTED_ZOOM, duration: 800 }
+    );
+  }, [fitTarget, isMobile]);
+
+  useEffect(() => {
+    if (selectedSpotId == null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onSelectSpot?.(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedSpotId, onSelectSpot]);
 
   const handleLoad = useCallback(() => {
     if (!mapRef.current) return;
@@ -204,10 +281,6 @@ export function SpotsMap({
     }
   }, [updateBoundsAndZoom, initialBounds, initialCenter]);
 
-  const selectedSpot = selectedSpotId
-    ? spots.find((s) => s.id === selectedSpotId)
-    : null;
-
   return (
     <div className="relative w-full h-full" data-testid="spots-map">
       <Map
@@ -216,11 +289,12 @@ export function SpotsMap({
         style={{ width: "100%", height: "100%" }}
         mapStyle="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
         attributionControl={false}
-        onMove={updateBoundsAndZoom}
+        onMove={updateClusterViewport}
+        onMoveEnd={updateBoundsAndZoom}
         onLoad={handleLoad}
       >
         {!isMobile && <NavigationControl position="top-right" />}
-        <GeolocateControl position="bottom-right" trackUserLocation />
+        <GeolocateControl position="bottom-right" trackUserLocation onGeolocate={onGeolocate} />
 
         {userLocation && (
           <Marker longitude={userLocation.lon} latitude={userLocation.lat} anchor="center">
@@ -235,14 +309,15 @@ export function SpotsMap({
           if (point.type === "cluster") {
             const size = getClusterSize(point.count);
             return (
-              <Marker
+              <PlainMarker
                 key={`cluster-${point.id}`}
                 longitude={point.lon}
                 latitude={point.lat}
                 anchor="center"
-                onClick={() => handleClusterClick(point.id)}
               >
                 <button
+                  type="button"
+                  onClick={() => handleClusterClick(point.id, point.lat, point.lon)}
                   className="flex items-center justify-center rounded-full cursor-pointer
                     transition-transform duration-150 hover:scale-110
                     bg-accent border-2 border-white/80 shadow-md"
@@ -253,25 +328,29 @@ export function SpotsMap({
                     {point.countAbbreviated}
                   </span>
                 </button>
-              </Marker>
+              </PlainMarker>
             );
           }
 
-          const { spot, lat, lon } = point;
-          const isSelected = spot.id === selectedSpotId;
+          const { id, lat, lon } = point;
+          const isSelected = id === selectedSpotId;
+          const title = spotTitles?.get(id);
 
           return (
-            <Marker
-              key={`spot-${spot.id}`}
+            <PlainMarker
+              key={`spot-${id}`}
               longitude={lon}
               latitude={lat}
               anchor="bottom"
-              onClick={() => onSelectSpot?.(spot.id)}
+              style={isSelected ? { zIndex: 1 } : undefined}
             >
               <button
+                type="button"
+                onClick={() => onSelectSpot?.(id)}
+                aria-pressed={isSelected}
                 className={`transition-transform duration-150 cursor-pointer
                   ${isSelected ? "scale-125 z-10" : "hover:scale-110 z-0"}`}
-                aria-label={`View ${spot.title}`}
+                aria-label={title ? `View ${title}` : "View spot"}
               >
                 <div
                   className={`w-8 h-8 rounded-full flex items-center justify-center
@@ -284,11 +363,11 @@ export function SpotsMap({
                   <span className="text-white text-xs font-bold">💪</span>
                 </div>
               </button>
-            </Marker>
+            </PlainMarker>
           );
         })}
 
-        {selectedSpot?.lat && selectedSpot?.lon && (
+        {!isMobile && selectedSpot && selectedSpot.id === selectedSpotId && selectedSpot.lat != null && selectedSpot.lon != null && (
           <Popup
             longitude={selectedSpot.lon}
             latitude={selectedSpot.lat}
@@ -322,7 +401,7 @@ export function SpotsMap({
               <Link
                 href={`/spots/${selectedSpot.id}`}
                 className="block w-full text-center text-sm font-medium py-2 px-3 rounded-lg
-                  bg-accent text-white hover:bg-accent-hover transition-colors duration-150"
+                  bg-accent text-app font-semibold hover:bg-accent-hover transition-colors duration-150"
                 data-testid="spot-view-details"
               >
                 View Details
