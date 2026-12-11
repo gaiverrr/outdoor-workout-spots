@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { CalisthenicsSpot } from "@/data/calisthenics-spots.types";
 import { db } from "@/lib/db";
@@ -13,21 +14,19 @@ export const revalidate = 3600;
 
 async function getSpotById(id: string): Promise<CalisthenicsSpot | null> {
   if (!/^\d+$/.test(id)) return null;
-  try {
-    const result = await db.execute({
-      sql: "SELECT * FROM spots WHERE id = ?",
-      args: [Number(id)],
-    });
+  const numericId = Number(id);
+  if (!Number.isSafeInteger(numericId)) return null;
 
-    if (result.rows.length === 0) {
-      return null;
-    }
+  const result = await db.execute({
+    sql: "SELECT * FROM spots WHERE id = ?",
+    args: [numericId],
+  });
 
-    return rowToSpot(result.rows[0]);
-  } catch (error) {
-    console.error("Error fetching spot:", error);
+  if (result.rows.length === 0) {
     return null;
   }
+
+  return rowToSpot(result.rows[0]);
 }
 
 export async function generateStaticParams() {
@@ -41,7 +40,7 @@ export async function generateMetadata({
   params,
 }: {
   params: Promise<{ id: string }>;
-}) {
+}): Promise<Metadata> {
   const { id } = await params;
   const spot = await getSpotById(id);
 
@@ -51,10 +50,34 @@ export async function generateMetadata({
     };
   }
 
+  const title = `${spot.title} - Outdoor Workout Spots`;
+  const description =
+    spot.details?.description?.slice(0, 200) ||
+    (spot.address
+      ? `Outdoor workout spot: ${spot.title}, ${spot.address}`
+      : `Outdoor workout spot: ${spot.title}`);
+  const image = spot.details?.images?.[0];
+
   return {
-    title: `${spot.title} - Outdoor Workout Spots`,
-    description:
-      spot.details?.description || `Outdoor workout spot: ${spot.title}`,
+    metadataBase: new URL(process.env.APP_URL || "https://workoutspots.app"),
+    title,
+    description,
+    alternates: {
+      canonical: `/spots/${spot.id}`,
+    },
+    openGraph: {
+      type: "website",
+      url: `/spots/${spot.id}`,
+      title,
+      description,
+      ...(image ? { images: [{ url: image, alt: spot.title }] } : {}),
+    },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(image ? { images: [image] } : {}),
+    },
   };
 }
 

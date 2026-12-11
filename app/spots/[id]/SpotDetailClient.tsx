@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Map, { Marker } from "react-map-gl/maplibre";
@@ -17,6 +17,8 @@ interface SpotDetailClientProps {
 export function SpotDetailClient({ spot }: SpotDetailClientProps) {
   const router = useRouter();
   const [imageError, setImageError] = useState<Record<number, boolean>>({});
+  const [shareStatus, setShareStatus] = useState("");
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { location: userLocation } = useUserLocation();
   const { isTWA, showBackButton, hideBackButton } = useTelegramWebApp();
 
@@ -33,6 +35,34 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
     showBackButton(handleBack);
     return () => hideBackButton();
   }, [isTWA, showBackButton, hideBackButton, router]);
+
+  useEffect(() => () => {
+    if (shareTimer.current) clearTimeout(shareTimer.current);
+  }, []);
+
+  const flashShareStatus = (message: string) => {
+    if (shareTimer.current) clearTimeout(shareTimer.current);
+    setShareStatus(message);
+    shareTimer.current = setTimeout(() => setShareStatus(""), 2500);
+  };
+
+  const handleShare = async () => {
+    const url = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: spot.title, url });
+      } catch (err) {
+        if ((err as Error)?.name !== "AbortError") console.error("Share failed:", err);
+      }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      flashShareStatus("Link copied");
+    } catch {
+      flashShareStatus("Couldn't copy link");
+    }
+  };
 
   const distance =
     userLocation && spot.lat != null && spot.lon != null
@@ -57,40 +87,45 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
                 router.push("/");
               }
             }}
-            className="flex items-center gap-2 text-sm text-text-secondary hover:text-text-primary transition-colors"
+            className="flex items-center gap-2 min-h-11 -ml-2 px-2 rounded-lg text-sm text-text-secondary hover:text-text-primary transition-colors focus-visible:outline-2 focus-visible:outline-accent-secondary"
+            aria-label="Back"
             data-testid="back-button"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
             Back
           </button>
-          <button
-            onClick={() => {
-              if (navigator.share) {
-                navigator.share({ title: spot.title, url: window.location.href })
-                  .catch((err) => {
-                    if (err?.name !== "AbortError") console.error("Share failed:", err);
-                  });
-              } else {
-                navigator.clipboard.writeText(window.location.href);
-              }
-            }}
-            className="text-sm text-text-secondary hover:text-text-primary transition-colors"
-            data-testid="share-button"
-          >
-            Share
-          </button>
+          <div className="flex items-center gap-2">
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-sm text-text-primary"
+              data-testid="share-status"
+            >
+              {shareStatus}
+            </span>
+            <button
+              type="button"
+              onClick={handleShare}
+              className="min-h-11 min-w-11 -mr-2 px-2 rounded-lg text-sm text-text-secondary hover:text-text-primary transition-colors focus-visible:outline-2 focus-visible:outline-accent-secondary"
+              aria-label="Share this spot"
+              data-testid="share-button"
+            >
+              Share
+            </button>
+          </div>
         </header>
       )}
 
       {/* Hero image */}
       {images.length > 0 && !imageError[0] ? (
-        <div className="w-full aspect-video bg-elevated relative">
+        <div className="w-full aspect-video md:aspect-auto md:h-[min(420px,50vh)] bg-elevated relative">
           <Image
             src={images[0]}
             alt={spot.title}
             fill
+            sizes="100vw"
             className="object-cover"
             onError={() => setImageError((prev) => ({ ...prev, [0]: true }))}
             priority
@@ -148,7 +183,12 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
         {images.length > 1 && (
           <div className="mb-6">
             <h2 className="text-sm font-semibold text-text-primary mb-3">Photos</h2>
-            <div className="flex gap-2 overflow-x-auto scrollbar-hide snap-x">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Photos"
+              className="flex gap-2 overflow-x-auto scrollbar-hide snap-x rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-secondary"
+            >
               {images.slice(1).map((url, i) => (
                 <div key={i} className="flex-shrink-0 w-60 h-40 snap-start rounded-lg overflow-hidden bg-elevated">
                   {!imageError[i + 1] ? (
@@ -175,7 +215,7 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
         {spot.lat != null && spot.lon != null && (
           <div className="mb-6">
             <h2 className="text-sm font-semibold text-text-primary mb-3">Location</h2>
-            <div className="h-48 rounded-xl overflow-hidden border border-border mb-3">
+            <div className="h-48 rounded-xl overflow-hidden border border-border mb-3" aria-hidden="true" inert>
               <Map
                 initialViewState={{ longitude: spot.lon, latitude: spot.lat, zoom: 14 }}
                 style={{ width: "100%", height: "100%" }}
@@ -185,7 +225,7 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
               >
                 <Marker longitude={spot.lon} latitude={spot.lat} anchor="center">
                   <div className="w-8 h-8 bg-accent rounded-full flex items-center justify-center border-2 border-white">
-                    <span className="text-white text-xs">💪</span>
+                    <span className="text-xs">💪</span>
                   </div>
                 </Marker>
               </Map>
@@ -194,8 +234,8 @@ export function SpotDetailClient({ spot }: SpotDetailClientProps) {
               href={`https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lon}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="block w-full text-center py-3 bg-accent text-white font-medium rounded-lg
-                hover:bg-accent-hover transition-colors duration-150"
+              className="block w-full text-center py-3 bg-accent text-app font-semibold rounded-lg
+                hover:bg-accent-hover transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-secondary"
               data-testid="open-google-maps"
             >
               Open in Google Maps
