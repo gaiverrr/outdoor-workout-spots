@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import type { CalisthenicsSpot } from "@/data/calisthenics-spots.types";
+import { boundsSql, escapeLike, rowToSpot } from "@/lib/spots";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +36,7 @@ function getAllowedOrigin(requestOrigin: string | null): string | null {
 const spotsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
-  search: z.string().max(200).optional(),
+  search: z.string().trim().max(200).optional(),
   minLat: z.coerce.number().min(-90).max(90).optional(),
   maxLat: z.coerce.number().min(-90).max(90).optional(),
   minLon: z.coerce.number().min(-180).max(180).optional(),
@@ -71,92 +71,46 @@ export async function GET(request: NextRequest) {
 
     const { limit, offset, search, minLat, maxLat, minLon, maxLon } = params.data;
 
-    // Build query with parameterized statements (SQL injection safe)
     let sql = "SELECT * FROM spots WHERE 1=1";
     const args: (string | number)[] = [];
-
-    // Calculate viewport center for distance-based ordering
     let centerLat: number | undefined;
     let centerLon: number | undefined;
 
-    // Filter by map bounds if all coordinates provided and valid
     if (
       minLat !== undefined &&
       maxLat !== undefined &&
       minLon !== undefined &&
       maxLon !== undefined
     ) {
-      sql += " AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?";
-      args.push(minLat, maxLat, minLon, maxLon);
-
-      // Calculate center point for ordering
+      const bounds = boundsSql({ minLat, maxLat, minLon, maxLon });
+      sql += ` AND ${bounds.sql}`;
+      args.push(...bounds.args);
       centerLat = (minLat + maxLat) / 2;
-      centerLon = (minLon + maxLon) / 2;
+      centerLon =
+        minLon <= maxLon
+          ? (minLon + maxLon) / 2
+          : ((((minLon + maxLon + 360) / 2 + 180) % 360) + 360) % 360 - 180;
     }
 
-    // Filter by search query
     if (search) {
-      sql += " AND (title LIKE ? OR address LIKE ?)";
-      const searchTerm = `%${search}%`;
+      sql += " AND (title LIKE ? ESCAPE '\\' OR address LIKE ? ESCAPE '\\')";
+      const searchTerm = `%${escapeLike(search)}%`;
       args.push(searchTerm, searchTerm);
     }
 
-    // Order by distance from viewport center (prioritize spots near center)
-    // Note: This uses a simplified squared Euclidean distance approximation.
-    // It does NOT account for:
-    // - Earth's curvature (spherical geometry)
-    // - Latitude scaling (longitude degrees are shorter at higher latitudes)
-    // This is intentional for performance - the approximation is "good enough"
-    // for sorting spots within a viewport. For precise distances, use the
-    // client-side Haversine calculation in useSpotsWithDistance hook.
     if (centerLat !== undefined && centerLon !== undefined) {
-      sql += ` ORDER BY ((lat - ?) * (lat - ?)) + ((lon - ?) * (lon - ?)) ASC`;
+      sql += " ORDER BY ((lat - ?) * (lat - ?)) + ((lon - ?) * (lon - ?)) ASC, id ASC";
       args.push(centerLat, centerLat, centerLon, centerLon);
     } else {
-      // Fallback: order by ID for consistent pagination when no bounds
       sql += " ORDER BY id ASC";
     }
 
-    // Add pagination - fetch limit+1 to determine if there are more results
     sql += " LIMIT ? OFFSET ?";
     args.push(limit + 1, offset);
 
     const result = await db.execute({ sql, args });
-
-    // Check if there are more results
     const hasMore = result.rows.length > limit;
-
-    // Only return 'limit' number of spots (trim the extra one if present)
-    const rowsToTransform = result.rows.slice(0, limit);
-
-    // Helper to safely parse JSON fields
-    const safeJsonParse = <T>(value: unknown, fallback: T = undefined as T): T => {
-      if (!value) return fallback;
-      try {
-        return JSON.parse(String(value)) as T;
-      } catch (error) {
-        console.error("JSON parse error for value:", value, error);
-        return fallback;
-      }
-    };
-
-    // Transform rows to CalisthenicsSpot format
-    const spots: CalisthenicsSpot[] = rowsToTransform.map((row) => ({
-      id: Number(row.id),
-      title: String(row.title),
-      name: row.name ? String(row.name) : null,
-      lat: row.lat !== null ? Number(row.lat) : undefined,
-      lon: row.lon !== null ? Number(row.lon) : undefined,
-      address: row.address ? String(row.address) : undefined,
-      details: {
-        equipment: safeJsonParse<string[]>(row.equipment),
-        disciplines: safeJsonParse<string[]>(row.disciplines),
-        description: row.description ? String(row.description) : undefined,
-        features: row.features_type ? { type: String(row.features_type) } : undefined,
-        images: safeJsonParse<string[]>(row.images),
-        rating: row.rating !== null ? Number(row.rating) : undefined,
-      },
-    }));
+    const spots = result.rows.slice(0, limit).map(rowToSpot);
 
     const response = NextResponse.json(
       {

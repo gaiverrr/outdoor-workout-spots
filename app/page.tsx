@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, Suspense } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo, Suspense } from "react";
 import { SpotsMap, type MapBounds } from "@/components/Map/SpotsMap";
 import { SpotsList } from "@/components/Spots/SpotsList";
 import { SearchBar } from "@/components/Search/SearchBar";
@@ -12,6 +12,11 @@ import { useUrlState } from "@/hooks/useUrlState";
 import { BottomSheet } from "@/components/BottomSheet";
 import { SpotPreview } from "@/components/SpotPreview";
 import { useTelegramWebApp } from "@/hooks/useTelegramWebApp";
+import { useSpotPoints } from "@/hooks/useSpotPoints";
+import { useSpot } from "@/hooks/useSpot";
+import { isInBounds } from "@/lib/spots";
+import { getDistanceKm } from "@/lib/distance";
+import type { SpotWithDistance } from "@/hooks/useSpotsWithDistance";
 
 const EMPTY_FILTERS = { hasBars: false, hasRings: false, hasTrack: false };
 
@@ -92,6 +97,44 @@ function HomeContent() {
   const spotsWithDistance = useSpotsWithDistance({ spots, userLocation });
   const filteredSpots = useFilteredSpots({ spots: spotsWithDistance, searchQuery, filters });
 
+  const { points, loading: pointsLoading } = useSpotPoints(searchQuery);
+
+  const inViewCount = useMemo(() => {
+    if (!mapBounds) return points.length;
+    let count = 0;
+    for (const [, lat, lon] of points) {
+      if (isInBounds(lat, lon, mapBounds)) count++;
+    }
+    return count;
+  }, [points, mapBounds]);
+
+  const spotTitles = useMemo(
+    () => new Map(filteredSpots.map((spot) => [spot.id, spot.title])),
+    [filteredSpots]
+  );
+
+  const listSelectedSpot = selectedSpotId
+    ? filteredSpots.find((s) => s.id === selectedSpotId) ?? null
+    : null;
+  const { spot: fetchedSpot } = useSpot(
+    selectedSpotId && !listSelectedSpot ? selectedSpotId : null
+  );
+  const selectedSpot = useMemo((): SpotWithDistance | null => {
+    if (listSelectedSpot) return listSelectedSpot;
+    if (!fetchedSpot || fetchedSpot.id !== selectedSpotId) return null;
+    if (userLocation && fetchedSpot.lat != null && fetchedSpot.lon != null) {
+      return {
+        ...fetchedSpot,
+        distanceKm: getDistanceKm(userLocation, { lat: fetchedSpot.lat, lon: fetchedSpot.lon }),
+      };
+    }
+    return fetchedSpot;
+  }, [listSelectedSpot, fetchedSpot, selectedSpotId, userLocation]);
+
+  const countLabel = pointsLoading
+    ? "Loading spots..."
+    : `${inViewCount.toLocaleString("en-US")} ${inViewCount === 1 ? "spot" : "spots"}${mapBounds ? " in view" : ""}`;
+
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top bar: search + filters — visible on desktop, hidden on mobile */}
@@ -114,8 +157,8 @@ function HomeContent() {
             {locationStatus === "loading" && (
               <span className="text-sm text-accent-secondary">Locating...</span>
             )}
-            <span className="text-sm text-text-dim">
-              {filteredSpots.length} spots
+            <span className="text-sm text-text-secondary" data-testid="spot-count" aria-live="polite">
+              {countLabel}
             </span>
           </div>
         </div>
@@ -127,8 +170,13 @@ function HomeContent() {
         <aside className="hidden md:flex md:flex-col w-[360px] flex-shrink-0 border-r border-border bg-app overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 className="text-sm font-semibold text-text-primary">
-              {userLocation ? "Nearby Spots" : "All Spots"}
+              {userLocation ? "Nearby spots" : "Spots in view"}
             </h2>
+            {!spotsLoading && filteredSpots.length > 0 && inViewCount > filteredSpots.length && (
+              <span className="text-xs text-text-secondary" data-testid="list-count">
+                Showing {filteredSpots.length.toLocaleString("en-US")} of {inViewCount.toLocaleString("en-US")}
+              </span>
+            )}
           </div>
           <div className="flex-1 overflow-y-auto p-3">
             <SpotsList
@@ -158,7 +206,9 @@ function HomeContent() {
         {/* Map: full remaining space */}
         <div className="flex-1 relative">
           <SpotsMap
-            spots={filteredSpots}
+            points={points}
+            spotTitles={spotTitles}
+            selectedSpot={selectedSpot}
             userLocation={userLocation}
             selectedSpotId={selectedSpotId}
             onSelectSpot={setSelectedSpotId}
@@ -177,16 +227,13 @@ function HomeContent() {
           )}
 
           {/* Mobile spot preview (hidden in TWA) */}
-          {!isTWA && selectedSpotId && (() => {
-            const previewSpot = filteredSpots.find((s) => s.id === selectedSpotId);
-            return previewSpot ? (
-              <SpotPreview spot={previewSpot} onClose={() => setSelectedSpotId(null)} />
-            ) : null;
-          })()}
+          {!isTWA && selectedSpot && (
+            <SpotPreview spot={selectedSpot} onClose={() => setSelectedSpotId(null)} />
+          )}
         </div>
 
         {/* Mobile bottom sheet (hidden in TWA) */}
-        {!isTWA && <BottomSheet spotCount={filteredSpots.length}>
+        {!isTWA && <BottomSheet countLabel={countLabel}>
           <SpotsList
             spots={filteredSpots}
             selectedSpotId={selectedSpotId}

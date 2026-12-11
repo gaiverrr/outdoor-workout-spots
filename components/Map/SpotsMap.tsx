@@ -12,6 +12,7 @@ import Link from "next/link";
 import type { SpotWithDistance } from "@/hooks/useSpotsWithDistance";
 import type { Coordinates } from "@/hooks/useUserLocation";
 import { useMapClusters, type MapPoint } from "@/hooks/useMapClusters";
+import type { SpotPointTuple } from "@/lib/spots";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 export interface MapBounds {
@@ -22,7 +23,9 @@ export interface MapBounds {
 }
 
 export interface SpotsMapProps {
-  spots: SpotWithDistance[];
+  points: SpotPointTuple[];
+  spotTitles?: Map<number, string>;
+  selectedSpot?: SpotWithDistance | null;
   userLocation?: Coordinates | null;
   selectedSpotId?: number | null;
   onSelectSpot?: (spotId: number | null) => void;
@@ -82,7 +85,9 @@ function getClusterSize(count: number): number {
 }
 
 export function SpotsMap({
-  spots,
+  points: allPoints,
+  spotTitles,
+  selectedSpot,
   userLocation,
   selectedSpotId,
   onSelectSpot,
@@ -118,7 +123,7 @@ export function SpotsMap({
   }, [userLocation, hasUrlState]);
 
   const { points, expandCluster } = useMapClusters({
-    spots,
+    points: allPoints,
     zoom: currentZoom,
     bounds: currentBounds,
   });
@@ -132,7 +137,6 @@ export function SpotsMap({
     }
 
     if (selectedSpotId) {
-      const selectedSpot = spots.find((s) => s.id === selectedSpotId);
       if (selectedSpot?.lat != null && selectedSpot?.lon != null) {
         return {
           center: [selectedSpot.lon, selectedSpot.lat] as [number, number],
@@ -153,11 +157,11 @@ export function SpotsMap({
     }
 
     return { center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM };
-  }, [userLocation, selectedSpotId, spots, initialBounds, initialCenter, initialZoom]);
+  }, [userLocation, selectedSpotId, selectedSpot, initialBounds, initialCenter, initialZoom]);
 
   const handleClusterClick = useCallback(
-    (clusterId: number) => {
-      const expansion = expandCluster(clusterId);
+    (clusterId: number, lat: number, lon: number) => {
+      const expansion = expandCluster(clusterId, lat, lon);
       if (expansion && mapRef.current) {
         mapRef.current.flyTo({
           center: [expansion.lon, expansion.lat],
@@ -204,10 +208,6 @@ export function SpotsMap({
     }
   }, [updateBoundsAndZoom, initialBounds, initialCenter]);
 
-  const selectedSpot = selectedSpotId
-    ? spots.find((s) => s.id === selectedSpotId)
-    : null;
-
   return (
     <div className="relative w-full h-full" data-testid="spots-map">
       <Map
@@ -240,7 +240,7 @@ export function SpotsMap({
                 longitude={point.lon}
                 latitude={point.lat}
                 anchor="center"
-                onClick={() => handleClusterClick(point.id)}
+                onClick={() => handleClusterClick(point.id, point.lat, point.lon)}
               >
                 <button
                   className="flex items-center justify-center rounded-full cursor-pointer
@@ -257,21 +257,22 @@ export function SpotsMap({
             );
           }
 
-          const { spot, lat, lon } = point;
-          const isSelected = spot.id === selectedSpotId;
+          const { id, lat, lon } = point;
+          const isSelected = id === selectedSpotId;
+          const title = spotTitles?.get(id);
 
           return (
             <Marker
-              key={`spot-${spot.id}`}
+              key={`spot-${id}`}
               longitude={lon}
               latitude={lat}
               anchor="bottom"
-              onClick={() => onSelectSpot?.(spot.id)}
+              onClick={() => onSelectSpot?.(id)}
             >
               <button
                 className={`transition-transform duration-150 cursor-pointer
                   ${isSelected ? "scale-125 z-10" : "hover:scale-110 z-0"}`}
-                aria-label={`View ${spot.title}`}
+                aria-label={title ? `View ${title}` : "View spot"}
               >
                 <div
                   className={`w-8 h-8 rounded-full flex items-center justify-center
@@ -288,7 +289,7 @@ export function SpotsMap({
           );
         })}
 
-        {selectedSpot?.lat && selectedSpot?.lon && (
+        {selectedSpot && selectedSpot.id === selectedSpotId && selectedSpot.lat != null && selectedSpot.lon != null && (
           <Popup
             longitude={selectedSpot.lon}
             latitude={selectedSpot.lat}

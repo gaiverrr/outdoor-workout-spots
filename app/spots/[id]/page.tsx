@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { CalisthenicsSpot } from "@/data/calisthenics-spots.types";
 import { db } from "@/lib/db";
+import { rowToSpot } from "@/lib/spots";
 import { SpotDetailClient } from "./SpotDetailClient";
 
 // Allow rendering pages that weren't pre-generated
@@ -11,33 +12,18 @@ export const dynamicParams = true;
 export const revalidate = 3600;
 
 async function getSpotById(id: string): Promise<CalisthenicsSpot | null> {
+  if (!/^\d+$/.test(id)) return null;
   try {
     const result = await db.execute({
       sql: "SELECT * FROM spots WHERE id = ?",
-      args: [parseInt(id)],
+      args: [Number(id)],
     });
 
     if (result.rows.length === 0) {
       return null;
     }
 
-    const row = result.rows[0];
-    return {
-      id: Number(row.id),
-      title: String(row.title),
-      name: row.name ? String(row.name) : null,
-      lat: row.lat !== null ? Number(row.lat) : undefined,
-      lon: row.lon !== null ? Number(row.lon) : undefined,
-      address: row.address ? String(row.address) : undefined,
-      details: {
-        equipment: row.equipment ? JSON.parse(String(row.equipment)) : undefined,
-        disciplines: row.disciplines ? JSON.parse(String(row.disciplines)) : undefined,
-        description: row.description ? String(row.description) : undefined,
-        features: row.features_type ? { type: String(row.features_type) } : undefined,
-        images: row.images ? JSON.parse(String(row.images)) : undefined,
-        rating: row.rating !== null ? Number(row.rating) : undefined,
-      },
-    };
+    return rowToSpot(result.rows[0]);
   } catch (error) {
     console.error("Error fetching spot:", error);
     return null;

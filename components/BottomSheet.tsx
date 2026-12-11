@@ -7,14 +7,14 @@ type SheetState = "peek" | "half" | "full";
 interface BottomSheetProps {
   children: React.ReactNode;
   header?: React.ReactNode;
-  spotCount?: number;
+  countLabel?: string;
 }
 
 const PEEK_HEIGHT = 72;
 const HALF_RATIO = 0.5;
 const FULL_RATIO = 0.9;
 
-export function BottomSheet({ children, header, spotCount = 0 }: BottomSheetProps) {
+export function BottomSheet({ children, header, countLabel }: BottomSheetProps) {
   const [state, setState] = useState<SheetState>("peek");
   const [dragging, setDragging] = useState(false);
   const [translateY, setTranslateY] = useState(9999);
@@ -113,8 +113,8 @@ export function BottomSheet({ children, header, spotCount = 0 }: BottomSheetProp
         data-testid="bottom-sheet-handle"
       >
         <div className="w-10 h-1 bg-border-hover rounded-full mb-2" />
-        <span className="text-xs text-text-dim">
-          {spotCount} spots nearby
+        <span className="text-xs text-text-secondary" data-testid="bottom-sheet-count">
+          {countLabel}
         </span>
       </div>
 
