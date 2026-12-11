@@ -45,7 +45,7 @@ export function rowToSpot(row: Row): CalisthenicsSpot {
       disciplines: scrapeFailed ? undefined : cleanList(safeJsonParse<string[]>(row.disciplines)),
       description: scrapeFailed ? undefined : description,
       features: row.features_type ? { type: String(row.features_type) } : undefined,
-      images: cleanList(safeJsonParse<string[]>(row.images))?.filter(isServableImage),
+      images: cleanList(safeJsonParse<string[]>(row.images)?.filter(isServableImage)),
       rating: row.rating !== null ? Number(row.rating) : undefined,
     },
   };

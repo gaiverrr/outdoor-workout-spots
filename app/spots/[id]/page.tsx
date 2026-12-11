@@ -59,7 +59,12 @@ export async function generateMetadata({
   const image = spot.details?.images?.[0];
 
   return {
-    metadataBase: new URL(process.env.APP_URL || "https://workoutspots.app"),
+    metadataBase: new URL(
+      process.env.APP_URL ||
+        (process.env.VERCEL_PROJECT_PRODUCTION_URL
+          ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+          : "https://outdoor-workout-spots.vercel.app")
+    ),
     title,
     description,
     alternates: {

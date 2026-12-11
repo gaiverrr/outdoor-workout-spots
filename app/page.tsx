@@ -33,9 +33,16 @@ function HomeContent() {
     urlState.bounds ?? undefined
   );
   const [debouncedSearch, setDebouncedSearch] = useState(searchQuery.trim());
+  const [restoredSearch, setRestoredSearch] = useState<string | null>(
+    urlState.mapCenter || urlState.bounds ? (urlState.searchQuery || "").trim() : null
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    const timer = setTimeout(() => {
+      const next = searchQuery.trim();
+      setDebouncedSearch(next);
+      setRestoredSearch((current) => (current === next ? current : null));
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(
@@ -44,6 +51,7 @@ function HomeContent() {
   const [mapZoom, setMapZoom] = useState<number | null>(urlState.mapZoom || null);
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+
   const isFirstBoundsUpdate = useRef(true);
   const boundsFromUrl = useRef(!!urlState.bounds);
 
@@ -105,11 +113,20 @@ function HomeContent() {
   });
 
   const spotsWithDistance = useSpotsWithDistance({ spots, userLocation });
-  const filteredSpots = useFilteredSpots({
+  const matchingSpots = useFilteredSpots({
     spots: spotsWithDistance,
     searchQuery: debouncedSearch,
     filters,
   });
+  const filteredSpots = useMemo(
+    () =>
+      debouncedSearch || !mapBounds
+        ? matchingSpots
+        : matchingSpots.filter(
+            (spot) => spot.lat != null && spot.lon != null && isInBounds(spot.lat, spot.lon, mapBounds)
+          ),
+    [matchingSpots, debouncedSearch, mapBounds]
+  );
 
   const {
     points,
@@ -119,6 +136,7 @@ function HomeContent() {
 
   const fitTarget = useMemo(() => {
     if (!debouncedSearch || pointsArePlaceholder || points.length === 0) return null;
+    if (debouncedSearch === restoredSearch) return null;
     const lats = points.map((p) => p[1]).sort((a, b) => a - b);
     const lons = points.map((p) => p[2]).sort((a, b) => a - b);
     const trim = points.length >= 10 ? Math.floor(points.length * 0.1) : 0;
@@ -132,7 +150,7 @@ function HomeContent() {
         maxLon: lons[last],
       },
     };
-  }, [debouncedSearch, pointsArePlaceholder, points]);
+  }, [debouncedSearch, restoredSearch, pointsArePlaceholder, points]);
 
   const noSearchResults =
     !!debouncedSearch && !pointsLoading && !pointsArePlaceholder && points.length === 0;
@@ -274,6 +292,7 @@ function HomeContent() {
         <div id="map" tabIndex={-1} className="flex-1 relative outline-none">
           <SpotsMap
             fitTarget={fitTarget}
+            onGeolocate={requestLocation}
             points={points}
             spotTitles={spotTitles}
             selectedSpot={selectedSpot}

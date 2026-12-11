@@ -164,7 +164,7 @@ export function useUrlState() {
         const url = queryString ? `${pathname}?${queryString}` : pathname;
 
         // Use replace to avoid creating too many history entries during map pan/zoom
-        window.history.replaceState(window.history.state, "", url);
+        window.history.replaceState(null, "", url);
       };
 
       if (immediate) {

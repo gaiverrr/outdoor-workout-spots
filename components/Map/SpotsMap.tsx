@@ -36,6 +36,7 @@ export interface SpotsMapProps {
   initialCenter?: { lat: number; lng: number } | null;
   initialZoom?: number | null;
   fitTarget?: { key: string; bounds: MapBounds } | null;
+  onGeolocate?: () => void;
 }
 
 const MOBILE_QUERY = "(max-width: 767px)";
@@ -122,6 +123,7 @@ export function SpotsMap({
   initialCenter,
   initialZoom,
   fitTarget,
+  onGeolocate,
 }: SpotsMapProps) {
   const isMobile = useIsMobile();
   const mapRef = useRef<MapRef>(null);
@@ -132,6 +134,7 @@ export function SpotsMap({
 
   // Fly to user location when it becomes available (and no URL state to restore)
   const hasUrlState = !!(initialCenter || initialBounds);
+  const restoredSpotId = useRef(hasUrlState ? selectedSpotId : null);
   useEffect(() => {
     if (
       userLocation &&
@@ -225,6 +228,10 @@ export function SpotsMap({
   const selectedLon = selectedSpot?.id === selectedSpotId ? selectedSpot?.lon : undefined;
   useEffect(() => {
     if (selectedLat == null || selectedLon == null || !mapRef.current) return;
+    if (restoredSpotId.current != null) {
+      restoredSpotId.current = null;
+      return;
+    }
     const map = mapRef.current.getMap();
     if (map.getZoom() >= MIN_FOCUS_ZOOM && map.getBounds().contains([selectedLon, selectedLat])) return;
     map.easeTo({
@@ -287,7 +294,7 @@ export function SpotsMap({
         onLoad={handleLoad}
       >
         {!isMobile && <NavigationControl position="top-right" />}
-        <GeolocateControl position="bottom-right" trackUserLocation />
+        <GeolocateControl position="bottom-right" trackUserLocation onGeolocate={onGeolocate} />
 
         {userLocation && (
           <Marker longitude={userLocation.lon} latitude={userLocation.lat} anchor="center">
